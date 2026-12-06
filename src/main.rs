@@ -3,24 +3,24 @@ mod dialogs;
 mod filters;
 mod inspector;
 mod models;
+mod reveal;
 mod worker;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use cpui::{
-    Align, App, FileDialog, IconName, Keymap, Options, Sort, TableColumn, Ui,
-};
+use cpui::{Align, App, FileDialog, IconName, Keymap, Options, Sort, TableColumn, Ui};
 
 use crate::dialogs::{DialogsState, render_dialogs};
 use crate::filters::{CategoryFilter, StatusFilter, TagFilter, TrackerFilter, filter_and_sort};
 use crate::inspector::{InspectorState, render_inspector};
 use crate::models::{
-    MainDataResponse, SavedSettings, ServerConfig, TorrentInfo, format_bytes, format_eta,
-    format_speed, format_timestamp, friendly_state, load_settings, save_settings, tracker_host,
+    AddTorrentParams, MainDataResponse, SavedSettings, ServerConfig, TorrentInfo, format_bytes,
+    format_eta, format_speed, format_timestamp, friendly_state, load_settings, save_settings,
+    tracker_host,
 };
+use crate::reveal::{reveal_label, reveal_torrent};
 use crate::worker::{WorkerCmd, WorkerEvent, spawn_worker};
 
 cpui::actions! {
@@ -62,6 +62,63 @@ struct QbitApp {
     selected_hashes: BTreeSet<String>,
     primary_hash: Option<String>,
     main_split_top: f32,
+    /// Magnet link / .torrent file passed at launch (e.g. opened via a
+    /// `magnet:` URL or a `.torrent` file); pre-fills the Add dialog.
+    pending_add: Option<AddTorrentParams>,
+}
+
+/// Collect magnet links and existing `.torrent` paths from the launch
+/// arguments so the app can offer to add them on startup.
+fn pending_add_from_args() -> Option<AddTorrentParams> {
+    let mut urls = String::new();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for arg in std::env::args_os().skip(1) {
+        let text = arg.to_string_lossy();
+        if text.starts_with("magnet:") {
+            if urls.is_empty() {
+                urls = text.into_owned();
+            }
+        } else if text.to_lowercase().ends_with(".torrent") {
+            let path = PathBuf::from(&arg);
+            if path.is_file() && !files.contains(&path) {
+                files.push(path);
+            }
+        }
+    }
+    if urls.is_empty() && files.is_empty() {
+        None
+    } else {
+        Some(AddTorrentParams {
+            urls,
+            files,
+            ..Default::default()
+        })
+    }
+}
+
+/// Platform-appropriate modifier prefix for shortcut tooltips (`⌘` on macOS,
+/// `Ctrl+` elsewhere), matching the `mod-` keymap bindings.
+fn mod_key() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "⌘"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "Ctrl+"
+    }
+}
+
+/// Platform-appropriate label for the key bound to removing the selection.
+fn delete_key() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "⌫"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "Backspace"
+    }
 }
 
 impl QbitApp {
@@ -76,11 +133,12 @@ impl QbitApp {
             .or_else(|| settings.servers.first())
             .cloned();
 
-        if let Some(srv) = initial_srv {
-            if srv.auto_connect && !srv.url.trim().is_empty() {
-                status_note = format!("Connecting to {}…", srv.display_name());
-                let _ = cmd_tx.send(WorkerCmd::Connect(srv));
-            }
+        if let Some(srv) = initial_srv
+            && srv.auto_connect
+            && !srv.url.trim().is_empty()
+        {
+            status_note = format!("Connecting to {}…", srv.display_name());
+            let _ = cmd_tx.send(WorkerCmd::Connect(srv));
         }
 
         Self {
@@ -104,6 +162,7 @@ impl QbitApp {
             selected_hashes: BTreeSet::new(),
             primary_hash: None,
             main_split_top: 430.0,
+            pending_add: pending_add_from_args(),
         }
     }
 
@@ -161,14 +220,9 @@ impl QbitApp {
         self.selected_hashes.iter().cloned().collect()
     }
 
-    fn reveal_in_finder(&self, t: &TorrentInfo) {
-        let path = self
-            .active_server()
-            .map(|s| s.translate_path(&t.save_path))
-            .unwrap_or_else(|| t.save_path.clone());
-        if !path.is_empty() {
-            let _ = Command::new("open").arg(path).spawn();
-        }
+    fn reveal_in_finder(&mut self, t: &TorrentInfo, ui: &mut Ui<'_>) {
+        let srv = self.active_server().cloned();
+        reveal_torrent(&t.save_path, &t.name, srv.as_ref(), ui);
     }
 
     fn drain_events(&mut self, ui: &mut Ui<'_>) {
@@ -361,10 +415,10 @@ impl QbitApp {
                     }
 
                     ui.menu_separator();
-                    if let Some(srv) = self.active_server().cloned() {
-                        if ui.menu_item("Reconnect").clicked() {
-                            self.send(WorkerCmd::Connect(srv));
-                        }
+                    if let Some(srv) = self.active_server().cloned()
+                        && ui.menu_item("Reconnect").clicked()
+                    {
+                        self.send(WorkerCmd::Connect(srv));
                     }
                     if self.connected && ui.menu_item("Disconnect").clicked() {
                         self.send(WorkerCmd::Disconnect);
@@ -380,7 +434,7 @@ impl QbitApp {
                     .small()
                     .icon(IconName::Plus)
                     .disabled(!self.connected)
-                    .tooltip("Add Magnet or URL (⌘N)")
+                    .tooltip(format!("Add Magnet or URL ({}N)", mod_key()))
                     .clicked()
                 {
                     self.dialogs.open_add_torrent(ui, Vec::new());
@@ -392,7 +446,7 @@ impl QbitApp {
                     .small()
                     .icon(IconName::FilePlus)
                     .disabled(!self.connected)
-                    .tooltip("Add .torrent File (⌘O)")
+                    .tooltip(format!("Add .torrent File ({}O)", mod_key()))
                     .clicked()
                 {
                     ui.show_file_dialog(
@@ -429,7 +483,7 @@ impl QbitApp {
                     .small()
                     .icon(IconName::Trash)
                     .disabled(!self.connected || !has_sel)
-                    .tooltip("Remove Selected (⌫)")
+                    .tooltip(format!("Remove Selected ({})", delete_key()))
                     .clicked()
                 {
                     self.dialogs.target_hashes = self.selected_vec();
@@ -458,7 +512,7 @@ impl QbitApp {
                     .small()
                     .ghost()
                     .disabled(!self.connected)
-                    .tooltip("Refresh Now (⌘R)")
+                    .tooltip(format!("Refresh Now ({}R)", mod_key()))
                     .clicked()
                 {
                     self.send(WorkerCmd::Refresh);
@@ -470,7 +524,7 @@ impl QbitApp {
                     .icon_only()
                     .small()
                     .ghost()
-                    .tooltip("Show / Hide Inspector (⌘I)")
+                    .tooltip(format!("Show / Hide Inspector ({}I)", mod_key()))
                     .clicked()
                 {
                     self.settings.show_inspector = !self.settings.show_inspector;
@@ -483,7 +537,7 @@ impl QbitApp {
                     .icon_only()
                     .small()
                     .ghost()
-                    .tooltip("Manage Server Connections (⌘,)")
+                    .tooltip(format!("Manage Server Connections ({},)", mod_key()))
                     .clicked()
                 {
                     self.dialogs.open_server_manager(ui, &self.settings);
@@ -634,8 +688,8 @@ impl QbitApp {
                 }
             });
 
-            if ui.menu_item("Reveal in Finder").clicked() {
-                self.reveal_in_finder(t);
+            if ui.menu_item(reveal_label()).clicked() {
+                self.reveal_in_finder(t, ui);
             }
         }
 
@@ -783,16 +837,15 @@ impl QbitApp {
                 ui.empty("Not Connected to qBittorrent")
                     .description(&self.status_note);
                 ui.row().gap(8).children(|ui| {
-                    if let Some(srv) = self.active_server().cloned() {
-                        if ui
+                    if let Some(srv) = self.active_server().cloned()
+                        && ui
                             .button(format!("Connect to {}", srv.display_name()))
                             .primary()
                             .icon(IconName::LogIn)
                             .clicked()
-                        {
-                            self.status_note = format!("Connecting to {}…", srv.display_name());
-                            self.send(WorkerCmd::Connect(srv));
-                        }
+                    {
+                        self.status_note = format!("Connecting to {}…", srv.display_name());
+                        self.send(WorkerCmd::Connect(srv));
                     }
                     if ui
                         .button("Manage Connections…")
@@ -820,15 +873,21 @@ impl QbitApp {
         .cloned()
         .collect();
 
-        ui.row().w_fill().px(16).py(9).gap(8).bg_surface().children(|ui| {
-            ui.icon(self.status_filter.icon());
-            ui.heading(if self.status_filter == StatusFilter::All {
-                "All transfers"
-            } else {
-                self.status_filter.label()
+        ui.row()
+            .w_fill()
+            .px(16)
+            .py(9)
+            .gap(8)
+            .bg_surface()
+            .children(|ui| {
+                ui.icon(self.status_filter.icon());
+                ui.heading(if self.status_filter == StatusFilter::All {
+                    "All transfers"
+                } else {
+                    self.status_filter.label()
+                });
+                ui.badge(rows.len().to_string());
             });
-            ui.badge(rows.len().to_string());
-        });
 
         let columns = [
             TableColumn::new("Name").w(310).resizable().sortable(),
@@ -966,23 +1025,21 @@ impl QbitApp {
         }
 
         let resp = table_resp.response();
-        if resp.secondary_clicked() {
-            if let Some(hovered_idx) = table_resp.hovered() {
-                if let Some(t) = rows.get(hovered_idx) {
-                    if !self.selected_hashes.contains(&t.hash) {
-                        self.selected_hashes.clear();
-                        self.selected_hashes.insert(t.hash.clone());
-                        self.primary_hash = Some(t.hash.clone());
-                        self.send(WorkerCmd::SelectHash(Some(t.hash.clone())));
-                    }
-                }
-            }
+        if resp.secondary_clicked()
+            && let Some(hovered_idx) = table_resp.hovered()
+            && let Some(t) = rows.get(hovered_idx)
+            && !self.selected_hashes.contains(&t.hash)
+        {
+            self.selected_hashes.clear();
+            self.selected_hashes.insert(t.hash.clone());
+            self.primary_hash = Some(t.hash.clone());
+            self.send(WorkerCmd::SelectHash(Some(t.hash.clone())));
         }
 
-        if let Some(idx) = table_resp.activated() {
-            if let Some(t) = rows.get(idx) {
-                self.reveal_in_finder(t);
-            }
+        if let Some(idx) = table_resp.activated()
+            && let Some(t) = rows.get(idx)
+        {
+            self.reveal_in_finder(t, ui);
         }
 
         let hashes = self.selected_vec();
@@ -1140,6 +1197,10 @@ impl App for QbitApp {
             if self.settings.servers.is_empty() {
                 self.dialogs.open_server_manager(ui, &self.settings);
             }
+            if let Some(params) = self.pending_add.take() {
+                self.dialogs.add_params = params;
+                ui.open_dialog("add_torrent");
+            }
         }
 
         self.drain_events(ui);
@@ -1238,7 +1299,8 @@ fn main() -> Result<(), cpui::Error> {
         .bind("backspace", Cmd::DeleteSelected);
 
     let transfer_theme = |theme: cpui::Theme, accent| {
-        theme.with_base_color(cpui::BaseColor::Slate)
+        theme
+            .with_base_color(cpui::BaseColor::Slate)
             .with_accent(cpui::Color::hex(accent))
             .with_radius(8.0)
     };
@@ -1259,7 +1321,9 @@ fn main() -> Result<(), cpui::Error> {
 mod ui_tests {
     use super::*;
     use crate::inspector::InspectorTab;
-    use crate::models::{PathMapping, TorrentFile, TorrentPeer, TorrentProperties, TorrentTracker, WebSeed};
+    use crate::models::{
+        PathMapping, TorrentFile, TorrentPeer, TorrentProperties, TorrentTracker, WebSeed,
+    };
     use cpui::{Context, Offscreen, Theme};
 
     #[test]
@@ -1289,6 +1353,7 @@ mod ui_tests {
                 remote_prefix: "/downloads".into(),
                 local_prefix: "/Volumes/downloads".into(),
             }],
+            ..Default::default()
         }];
         app.settings.active_server_id = Some("srv1".into());
         app.torrents = vec![TorrentInfo {

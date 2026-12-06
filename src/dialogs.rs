@@ -3,9 +3,10 @@ use std::sync::mpsc::Sender;
 
 use cpui::{FileDialog, IconName, Ui};
 
-use crate::models::{
-    AddTorrentParams, PathMapping, SavedSettings, ServerConfig, save_settings,
-};
+#[cfg(target_os = "macos")]
+use crate::models::SmbShareMapping;
+use crate::models::{AddTorrentParams, PathMapping, SavedSettings, ServerConfig, save_settings};
+use crate::reveal::{example_local_path, reveal_label};
 use crate::worker::WorkerCmd;
 
 #[derive(Default)]
@@ -57,6 +58,8 @@ impl DialogsState {
                     auto_connect: true,
                     insecure_tls: false,
                     path_mappings: Vec::new(),
+                    smb_host: String::new(),
+                    smb_shares: Vec::new(),
                 };
                 self.draft_loaded_id = None;
             }
@@ -124,7 +127,7 @@ fn render_server_manager(
 ) {
     ui.sheet("servers")
         .title("Server Connections")
-        .description("Manage saved qBittorrent servers, credentials, and Finder path mappings.")
+        .description("Manage saved qBittorrent servers, credentials, and path mappings.")
         .size(640)
         .children(|ui| {
             ui.row().w_fill().h_fill().gap(12).children(|ui| {
@@ -156,13 +159,12 @@ fn render_server_manager(
                                 }
                             }
 
-                            if let Some(srv) = settings.servers.get(d.selected_server_idx) {
-                                if d.draft_loaded_id.as_deref() != Some(srv.id.as_str()) {
+                            if let Some(srv) = settings.servers.get(d.selected_server_idx)
+                                && d.draft_loaded_id.as_deref() != Some(srv.id.as_str()) {
                                     d.draft_server = srv.clone();
                                     d.draft_loaded_id = Some(srv.id.clone());
                                     d.test_status = None;
                                 }
-                            }
                         }
 
                         ui.spacer();
@@ -184,6 +186,8 @@ fn render_server_manager(
                                     auto_connect: true,
                                     insecure_tls: false,
                                     path_mappings: Vec::new(),
+                                    smb_host: String::new(),
+                                    smb_shares: Vec::new(),
                                 };
                                 d.draft_loaded_id = Some(d.draft_server.id.clone());
                                 d.selected_server_idx = usize::MAX;
@@ -213,8 +217,7 @@ fn render_server_manager(
                                     .small()
                                     .disabled(settings.servers.is_empty())
                                     .clicked()
-                                {
-                                    if let Some(pos) = settings
+                                    && let Some(pos) = settings
                                         .servers
                                         .iter()
                                         .position(|s| s.id == d.draft_server.id)
@@ -245,7 +248,6 @@ fn render_server_manager(
                                         }
                                         ui.toast("Removed saved server");
                                     }
-                                }
                             });
                         });
                     });
@@ -330,9 +332,13 @@ fn render_server_manager(
                                     d.draft_server.path_mappings.push(PathMapping::default());
                                 }
                             });
-                            ui.text("Translate remote NAS paths for “Reveal in Finder” (e.g. /downloads → /Volumes/downloads).")
-                                .text_sm()
-                                .muted();
+                            ui.text(format!(
+                                "Translate remote NAS paths for “{}” (e.g. /downloads → {}).",
+                                reveal_label(),
+                                example_local_path()
+                            ))
+                            .text_sm()
+                            .muted();
 
                             let mut remove_mapping: Option<usize> = None;
                             for (idx, mapping) in
@@ -344,7 +350,7 @@ fn render_server_manager(
                                             .placeholder("/remote/downloads");
                                         ui.text("→").muted();
                                         ui.text_input(&mut mapping.local_prefix)
-                                            .placeholder("/Volumes/downloads");
+                                            .placeholder(example_local_path());
                                         if ui
                                             .button("Remove mapping")
                                             .icon(IconName::Trash)
@@ -361,6 +367,63 @@ fn render_server_manager(
                             }
                             if let Some(idx) = remove_mapping {
                                 d.draft_server.path_mappings.remove(idx);
+                            }
+                        });
+
+                    #[cfg(target_os = "macos")]
+                    ui.column()
+                        .w_fill()
+                        .p(10)
+                        .gap(6)
+                        .bordered()
+                        .rounded_md()
+                        .children(|ui| {
+                            ui.row().w_fill().children(|ui| {
+                                ui.text("SMB Shares (optional)").font_semibold();
+                                ui.spacer();
+                                if ui
+                                    .button("Add Share")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Plus)
+                                    .clicked()
+                                {
+                                    d.draft_server.smb_shares.push(SmbShareMapping::default());
+                                }
+                            });
+                            ui.text("Reveal via SMB when the remote path isn't mounted locally. Already-mounted shares are detected automatically; these mappings connect on demand.")
+                                .text_sm()
+                                .muted();
+                            ui.text_input(&mut d.draft_server.smb_host)
+                                .placeholder("SMB host (defaults to the server host)");
+
+                            let mut remove_share: Option<usize> = None;
+                            for (idx, mapping) in
+                                d.draft_server.smb_shares.iter_mut().enumerate()
+                            {
+                                ui.key(idx, |ui| {
+                                    ui.row().w_fill().gap(6).children(|ui| {
+                                        ui.text_input(&mut mapping.remote_prefix)
+                                            .placeholder("/srv/downloads");
+                                        ui.text("→").muted();
+                                        ui.text_input(&mut mapping.share)
+                                            .placeholder("downloads");
+                                        if ui
+                                            .button("Remove share")
+                                            .icon(IconName::Trash)
+                                            .icon_only()
+                                            .small()
+                                            .ghost()
+                                            .tooltip("Remove SMB Share Mapping")
+                                            .clicked()
+                                        {
+                                            remove_share = Some(idx);
+                                        }
+                                    });
+                                });
+                            }
+                            if let Some(idx) = remove_share {
+                                d.draft_server.smb_shares.remove(idx);
                             }
                         });
 
@@ -414,119 +477,114 @@ fn render_add_torrent(
     categories: &[String],
     cmd_tx: &Sender<WorkerCmd>,
 ) {
-    ui.dialog("add_torrent").title("Add Torrent").children(|ui| {
-        ui.field("Torrent Links").children(|ui| {
-            ui.text_input(&mut d.add_params.urls)
-                .multiline(4)
-                .placeholder("magnet:?xt=urn:btih:… or https://… (one per line)");
-        });
+    ui.dialog("add_torrent")
+        .title("Add Torrent")
+        .children(|ui| {
+            ui.field("Torrent Links").children(|ui| {
+                ui.text_input(&mut d.add_params.urls)
+                    .multiline(4)
+                    .placeholder("magnet:?xt=urn:btih:… or https://… (one per line)");
+            });
 
-        ui.row().w_fill().gap(8).children(|ui| {
-            if ui
-                .button("Select .torrent File…")
-                .outline()
-                .small()
-                .icon(IconName::FilePlus)
-                .clicked()
-            {
-                ui.show_file_dialog(
-                    "pick_torrent",
-                    FileDialog::open_files().filter("Torrents", &["torrent"]),
-                );
-            }
-            if !d.add_params.files.is_empty()
-                && ui.button("Clear Files").ghost().small().clicked()
-            {
-                d.add_params.files.clear();
-            }
-        });
-
-        if let Some(paths) = ui.file_dialog_result("pick_torrent") {
-            for path in paths.iter().cloned() {
-                if !d.add_params.files.contains(&path) {
-                    d.add_params.files.push(path);
+            ui.row().w_fill().gap(8).children(|ui| {
+                if ui
+                    .button("Select .torrent File…")
+                    .outline()
+                    .small()
+                    .icon(IconName::FilePlus)
+                    .clicked()
+                {
+                    ui.show_file_dialog(
+                        "pick_torrent",
+                        FileDialog::open_files().filter("Torrents", &["torrent"]),
+                    );
                 }
-            }
-        }
-
-        if !d.add_params.files.is_empty() {
-            let names: Vec<String> = d
-                .add_params
-                .files
-                .iter()
-                .map(|p| {
-                    p.file_name()
-                        .map(|f| f.to_string_lossy().to_string())
-                        .unwrap_or_else(|| p.display().to_string())
-                })
-                .collect();
-            ui.text(format!(
-                "Attached ({}): {}",
-                names.len(),
-                names.join(", ")
-            ))
-            .text_sm()
-            .muted();
-        }
-
-        ui.grid_cols(2).w_fill().gap(8).children(|ui| {
-            ui.field("Save Path").children(|ui| {
-                ui.text_input(&mut d.add_params.save_path)
-                    .placeholder("Server default");
+                if !d.add_params.files.is_empty()
+                    && ui.button("Clear Files").ghost().small().clicked()
+                {
+                    d.add_params.files.clear();
+                }
             });
-            ui.field("Category").children(|ui| {
-                ui.text_input(&mut d.add_params.category)
-                    .placeholder("Uncategorized");
-            });
-        });
 
-        if !categories.is_empty() {
-            ui.flow().w_fill().gap(4).children(|ui| {
-                for cat in categories {
-                    if ui.button(cat).outline().small().clicked() {
-                        d.add_params.category = cat.clone();
+            if let Some(paths) = ui.file_dialog_result("pick_torrent") {
+                for path in paths.iter().cloned() {
+                    if !d.add_params.files.contains(&path) {
+                        d.add_params.files.push(path);
                     }
                 }
+            }
+
+            if !d.add_params.files.is_empty() {
+                let names: Vec<String> = d
+                    .add_params
+                    .files
+                    .iter()
+                    .map(|p| {
+                        p.file_name()
+                            .map(|f| f.to_string_lossy().to_string())
+                            .unwrap_or_else(|| p.display().to_string())
+                    })
+                    .collect();
+                ui.text(format!("Attached ({}): {}", names.len(), names.join(", ")))
+                    .text_sm()
+                    .muted();
+            }
+
+            ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+                ui.field("Save Path").children(|ui| {
+                    ui.text_input(&mut d.add_params.save_path)
+                        .placeholder("Server default");
+                });
+                ui.field("Category").children(|ui| {
+                    ui.text_input(&mut d.add_params.category)
+                        .placeholder("Uncategorized");
+                });
             });
-        }
 
-        ui.field("Tags").children(|ui| {
-            ui.text_input(&mut d.add_params.tags)
-                .placeholder("comma, separated");
-        });
-
-        ui.column().gap(4).children(|ui| {
-            ui.checkbox(
-                &mut d.add_params.stopped,
-                "Add stopped (do not start automatically)",
-            );
-            ui.checkbox(
-                &mut d.add_params.auto_tmm,
-                "Automatic Torrent Management",
-            );
-            ui.checkbox(&mut d.add_params.sequential, "Download in sequential order");
-            ui.checkbox(
-                &mut d.add_params.first_last_piece,
-                "Download first and last pieces first",
-            );
-            ui.checkbox(&mut d.add_params.skip_checking, "Skip hash check");
-        });
-
-        ui.row().w_fill().justify_end().gap(8).children(|ui| {
-            if ui.button("Cancel").outline().clicked() {
-                ui.close_dialog("add_torrent");
+            if !categories.is_empty() {
+                ui.flow().w_fill().gap(4).children(|ui| {
+                    for cat in categories {
+                        if ui.button(cat).outline().small().clicked() {
+                            d.add_params.category = cat.clone();
+                        }
+                    }
+                });
             }
-            if ui
-                .button("Add Torrent")
-                .primary()
-                .icon(IconName::Download)
-                .clicked()
-            {
-                send(cmd_tx, WorkerCmd::AddTorrent(d.add_params.clone()));
-                ui.close_dialog("add_torrent");
-            }
+
+            ui.field("Tags").children(|ui| {
+                ui.text_input(&mut d.add_params.tags)
+                    .placeholder("comma, separated");
+            });
+
+            ui.column().gap(4).children(|ui| {
+                ui.checkbox(
+                    &mut d.add_params.stopped,
+                    "Add stopped (do not start automatically)",
+                );
+                ui.checkbox(&mut d.add_params.auto_tmm, "Automatic Torrent Management");
+                ui.checkbox(&mut d.add_params.sequential, "Download in sequential order");
+                ui.checkbox(
+                    &mut d.add_params.first_last_piece,
+                    "Download first and last pieces first",
+                );
+                ui.checkbox(&mut d.add_params.skip_checking, "Skip hash check");
+            });
+
+            ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                if ui.button("Cancel").outline().clicked() {
+                    ui.close_dialog("add_torrent");
+                }
+                if ui
+                    .button("Add Torrent")
+                    .primary()
+                    .icon(IconName::Download)
+                    .clicked()
+                {
+                    send(cmd_tx, WorkerCmd::AddTorrent(d.add_params.clone()));
+                    ui.close_dialog("add_torrent");
+                }
+            });
         });
-    });
 }
 
 fn render_delete_torrent(ui: &mut Ui<'_>, d: &mut DialogsState, cmd_tx: &Sender<WorkerCmd>) {
@@ -600,6 +658,9 @@ fn render_set_location(ui: &mut Ui<'_>, d: &mut DialogsState, cmd_tx: &Sender<Wo
                     .placeholder("/downloads/complete")
                     .autofocus();
             });
+            ui.text("This path is on the qBittorrent server, not this computer.")
+                .text_sm()
+                .muted();
             ui.row().w_fill().justify_end().gap(8).children(|ui| {
                 if ui.button("Cancel").outline().clicked() {
                     d.target_hashes.clear();
@@ -633,14 +694,15 @@ fn render_new_category(ui: &mut Ui<'_>, d: &mut DialogsState, cmd_tx: &Sender<Wo
                 ui.text_input(&mut d.category_save_path)
                     .placeholder("Leave empty for default");
             });
+            ui.text("Optional save path on the qBittorrent server.")
+                .text_sm()
+                .muted();
             ui.row().w_fill().justify_end().gap(8).children(|ui| {
                 if ui.button("Cancel").outline().clicked() {
                     d.target_hashes.clear();
                     ui.close_dialog("new_category");
                 }
-                if ui.button("Create").primary().clicked()
-                    && !d.category_name.trim().is_empty()
-                {
+                if ui.button("Create").primary().clicked() && !d.category_name.trim().is_empty() {
                     let name = d.category_name.trim().to_string();
                     send(
                         cmd_tx,
@@ -663,28 +725,30 @@ fn render_new_category(ui: &mut Ui<'_>, d: &mut DialogsState, cmd_tx: &Sender<Wo
 }
 
 fn render_new_tag(ui: &mut Ui<'_>, d: &mut DialogsState, cmd_tx: &Sender<WorkerCmd>) {
-    ui.dialog("new_tag").title("Add / Create Tag").children(|ui| {
-        ui.field("Tag(s)").children(|ui| {
-            ui.text_input(&mut d.tag_value)
-                .placeholder("4k, remux")
-                .autofocus();
-        });
-        ui.row().w_fill().justify_end().gap(8).children(|ui| {
-            if ui.button("Cancel").outline().clicked() {
-                d.target_hashes.clear();
-                ui.close_dialog("new_tag");
-            }
-            if ui.button("Save Tag").primary().clicked() && !d.tag_value.trim().is_empty() {
-                let tags = d.tag_value.trim().to_string();
-                send(cmd_tx, WorkerCmd::CreateTags(tags.clone()));
-                if !d.target_hashes.is_empty() {
-                    send(cmd_tx, WorkerCmd::AddTags(d.target_hashes.clone(), tags));
+    ui.dialog("new_tag")
+        .title("Add / Create Tag")
+        .children(|ui| {
+            ui.field("Tag(s)").children(|ui| {
+                ui.text_input(&mut d.tag_value)
+                    .placeholder("4k, remux")
+                    .autofocus();
+            });
+            ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                if ui.button("Cancel").outline().clicked() {
+                    d.target_hashes.clear();
+                    ui.close_dialog("new_tag");
                 }
-                d.target_hashes.clear();
-                ui.close_dialog("new_tag");
-            }
+                if ui.button("Save Tag").primary().clicked() && !d.tag_value.trim().is_empty() {
+                    let tags = d.tag_value.trim().to_string();
+                    send(cmd_tx, WorkerCmd::CreateTags(tags.clone()));
+                    if !d.target_hashes.is_empty() {
+                        send(cmd_tx, WorkerCmd::AddTags(d.target_hashes.clone(), tags));
+                    }
+                    d.target_hashes.clear();
+                    ui.close_dialog("new_tag");
+                }
+            });
         });
-    });
 }
 
 fn render_speed_limits(ui: &mut Ui<'_>, d: &mut DialogsState, cmd_tx: &Sender<WorkerCmd>) {
@@ -709,10 +773,7 @@ fn render_speed_limits(ui: &mut Ui<'_>, d: &mut DialogsState, cmd_tx: &Sender<Wo
                 if ui.button("Apply Limits").primary().clicked() {
                     send(
                         cmd_tx,
-                        WorkerCmd::SetGlobalLimits(
-                            d.dl_limit_kib * 1024,
-                            d.up_limit_kib * 1024,
-                        ),
+                        WorkerCmd::SetGlobalLimits(d.dl_limit_kib * 1024, d.up_limit_kib * 1024),
                     );
                     ui.close_dialog("speed_limits");
                 }

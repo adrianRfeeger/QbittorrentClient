@@ -7,6 +7,7 @@ use crate::models::{
     WebSeed, format_bytes, format_duration, format_eta, format_speed, format_timestamp,
     priority_label, tracker_status_label,
 };
+use crate::reveal::{reveal_label, reveal_torrent};
 use crate::worker::WorkerCmd;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -200,14 +201,14 @@ fn render_general(
                 ui.toast("Save path copied").success();
             }
             if ui
-                .button("Reveal in Finder")
+                .button(reveal_label())
                 .small()
                 .outline()
                 .icon(IconName::FolderOpen)
                 .tooltip(format!("Open {local_path}"))
                 .clicked()
             {
-                let _ = std::process::Command::new("open").arg(&local_path).spawn();
+                reveal_torrent(&raw_save_path, &sel.name, active_server, ui);
             }
         });
 
@@ -261,7 +262,10 @@ fn render_general(
                     kv(
                         ui,
                         "Connections",
-                        format!("{} (max {})", props.nb_connections, props.nb_connections_limit),
+                        format!(
+                            "{} (max {})",
+                            props.nb_connections, props.nb_connections_limit
+                        ),
                     );
                     kv(ui, "Wasted", format_bytes(props.total_wasted));
                     kv(ui, "Reannounce In", format_duration(props.reannounce));
@@ -275,11 +279,7 @@ fn render_general(
                 .rounded_md()
                 .children(|ui| {
                     ui.text("Information").font_semibold();
-                    kv(
-                        ui,
-                        "Total Size",
-                        format_bytes(sel.total_size.max(sel.size)),
-                    );
+                    kv(ui, "Total Size", format_bytes(sel.total_size.max(sel.size)));
                     kv(
                         ui,
                         "Pieces",
@@ -290,7 +290,11 @@ fn render_general(
                             format_bytes(props.piece_size)
                         ),
                     );
+                    let show_local_path = local_path != raw_save_path;
                     kv(ui, "Save Path", raw_save_path);
+                    if show_local_path {
+                        kv(ui, "Local Path", local_path);
+                    }
                     kv(ui, "Info Hash", sel.hash.clone());
                     kv(
                         ui,
@@ -302,7 +306,11 @@ fn render_general(
                             } else {
                                 &sel.category
                             },
-                            if sel.tags.is_empty() { "—" } else { &sel.tags }
+                            if sel.tags.is_empty() {
+                                "—"
+                            } else {
+                                &sel.tags
+                            }
                         ),
                     );
                     kv(

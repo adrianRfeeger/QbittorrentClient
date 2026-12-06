@@ -15,6 +15,15 @@ pub struct PathMapping {
     pub local_prefix: String,
 }
 
+/// Maps a remote save-path prefix to an SMB share name, used to build
+/// `smb://host/share/...` URLs when revealing on remote servers.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct SmbShareMapping {
+    pub remote_prefix: String,
+    pub share: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct ServerConfig {
@@ -27,6 +36,12 @@ pub struct ServerConfig {
     pub auto_connect: bool,
     pub insecure_tls: bool,
     pub path_mappings: Vec<PathMapping>,
+    /// SMB host override; when empty the host of `url` is used.
+    #[serde(default)]
+    pub smb_host: String,
+    /// Remote-prefix → SMB share mappings for reveal via SMB.
+    #[serde(default)]
+    pub smb_shares: Vec<SmbShareMapping>,
 }
 
 impl ServerConfig {
@@ -52,7 +67,9 @@ impl ServerConfig {
         for m in &self.path_mappings {
             let rp = m.remote_prefix.trim_end_matches('/');
             let lp = m.local_prefix.trim_end_matches('/');
-            if !rp.is_empty() && (remote == rp || remote.strip_prefix(rp).is_some_and(|s| s.starts_with('/'))) {
+            if !rp.is_empty()
+                && (remote == rp || remote.strip_prefix(rp).is_some_and(|s| s.starts_with('/')))
+            {
                 return format!("{}{}", lp, &remote[rp.len()..]);
             }
         }
@@ -73,7 +90,8 @@ pub struct SavedSettings {
 }
 
 pub fn settings_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(|h| PathBuf::from(h).join(".config").join("qbittorrent-client"))
 }
 
@@ -84,27 +102,26 @@ pub fn load_settings() -> SavedSettings {
         .and_then(|d| fs::read_to_string(d.join("settings.json")).ok())
         .and_then(|raw| serde_json::from_str::<SavedSettings>(&raw).ok());
 
-    if out.is_none() {
-        if let Some(mut cfg) = dir
+    if out.is_none()
+        && let Some(mut cfg) = dir
             .as_ref()
             .and_then(|d| fs::read_to_string(d.join("config.json")).ok())
             .and_then(|raw| serde_json::from_str::<ServerConfig>(&raw).ok())
-        {
-            if cfg.id.trim().is_empty() {
-                cfg.id = ServerConfig::new_id();
-            }
-            if cfg.name.trim().is_empty() {
-                cfg.name = "My qBittorrent".to_string();
-            }
-            cfg.auto_connect = true;
-            let id = cfg.id.clone();
-            out = Some(SavedSettings {
-                servers: vec![cfg],
-                active_server_id: Some(id),
-                show_inspector: true,
-                ..Default::default()
-            });
+    {
+        if cfg.id.trim().is_empty() {
+            cfg.id = ServerConfig::new_id();
         }
+        if cfg.name.trim().is_empty() {
+            cfg.name = "My qBittorrent".to_string();
+        }
+        cfg.auto_connect = true;
+        let id = cfg.id.clone();
+        out = Some(SavedSettings {
+            servers: vec![cfg],
+            active_server_id: Some(id),
+            show_inspector: true,
+            ..Default::default()
+        });
     }
 
     let mut s = out.unwrap_or_else(|| SavedSettings {
@@ -121,21 +138,20 @@ pub fn load_settings() -> SavedSettings {
 }
 
 pub fn save_settings(s: &SavedSettings) {
-    if let Some(dir) = settings_dir() {
-        if fs::create_dir_all(&dir).is_ok() {
-            if let Ok(json) = serde_json::to_string_pretty(s) {
-                use std::io::Write;
-                let result = (|| -> std::io::Result<()> {
-                    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-                    file.write_all(json.as_bytes())?;
-                    file.as_file().sync_all()?;
-                    file.persist(dir.join("settings.json"))?;
-                    Ok(())
-                })();
-                if let Err(error) = result {
-                    eprintln!("Could not save server settings: {error}");
-                }
-            }
+    if let Some(dir) = settings_dir()
+        && fs::create_dir_all(&dir).is_ok()
+        && let Ok(json) = serde_json::to_string_pretty(s)
+    {
+        use std::io::Write;
+        let result = (|| -> std::io::Result<()> {
+            let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+            file.write_all(json.as_bytes())?;
+            file.as_file().sync_all()?;
+            file.persist(dir.join("settings.json"))?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            eprintln!("Could not save server settings: {error}");
         }
     }
 }
@@ -340,7 +356,7 @@ pub fn format_speed(b: u64) -> String {
 }
 
 pub fn format_eta(s: i64) -> String {
-    if s < 0 || s >= 8_640_000 {
+    if !(0..8_640_000).contains(&s) {
         "∞".to_string()
     } else {
         format_duration(s)
@@ -349,12 +365,7 @@ pub fn format_eta(s: i64) -> String {
 
 pub fn format_duration(total: i64) -> String {
     let t = total.max(0);
-    let (d, h, m, s) = (
-        t / 86_400,
-        (t % 86_400) / 3_600,
-        (t % 3_600) / 60,
-        t % 60,
-    );
+    let (d, h, m, s) = (t / 86_400, (t % 86_400) / 3_600, (t % 3_600) / 60, t % 60);
     if d > 0 {
         format!("{}d {}h", d, h)
     } else if h > 0 {
@@ -494,7 +505,10 @@ mod tests {
             cfg.translate_path("/downloads/movies/film.mkv"),
             "/Volumes/NAS/downloads/movies/film.mkv"
         );
-        assert_eq!(cfg.translate_path("/downloads-old/file"), "/downloads-old/file");
+        assert_eq!(
+            cfg.translate_path("/downloads-old/file"),
+            "/downloads-old/file"
+        );
         assert_eq!(
             tracker_host("udp://tracker.opentrackr.org:1337/announce"),
             "tracker.opentrackr.org"

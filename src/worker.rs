@@ -164,28 +164,26 @@ pub fn spawn_worker(cmd_rx: Receiver<WorkerCmd>, evt_tx: Sender<WorkerEvent>) {
                             WorkerCmd::SelectHash(h) => {
                                 let changed = selected_hash != h;
                                 selected_hash = h;
-                                if changed && selected_hash.is_some() {
-                                    if let (Some(c), Some(hash)) =
+                                if changed
+                                    && selected_hash.is_some()
+                                    && let (Some(c), Some(hash)) =
                                         (client.as_ref(), selected_hash.clone())
-                                    {
-                                        if let Ok(properties) = c.properties(&hash) {
-                                            emit!(WorkerEvent::Details {
-                                                piece_states: c
-                                                    .piece_states(&hash)
-                                                    .unwrap_or_default(),
-                                                trackers: c.trackers(&hash).unwrap_or_default(),
-                                                peers: c.peers(&hash).unwrap_or_default(),
-                                                webseeds: c.webseeds(&hash).unwrap_or_default(),
-                                                files: c.files(&hash).unwrap_or_default(),
-                                                hash,
-                                                properties,
-                                            });
-                                        }
-                                    }
+                                    && let Ok(properties) = c.properties(&hash)
+                                {
+                                    emit!(WorkerEvent::Details {
+                                        piece_states: c.piece_states(&hash).unwrap_or_default(),
+                                        trackers: c.trackers(&hash).unwrap_or_default(),
+                                        peers: c.peers(&hash).unwrap_or_default(),
+                                        webseeds: c.webseeds(&hash).unwrap_or_default(),
+                                        files: c.files(&hash).unwrap_or_default(),
+                                        hash,
+                                        properties,
+                                    });
                                 }
                             }
                             WorkerCmd::Start(h) => {
-                                mutate!("Started torrent(s)", |c: &QbitClient| c.start(&as_refs(&h)))
+                                mutate!("Started torrent(s)", |c: &QbitClient| c
+                                    .start(&as_refs(&h)))
                             }
                             WorkerCmd::Stop(h) => {
                                 mutate!("Stopped torrent(s)", |c: &QbitClient| c.stop(&as_refs(&h)))
@@ -198,35 +196,35 @@ pub fn spawn_worker(cmd_rx: Receiver<WorkerCmd>, evt_tx: Sender<WorkerEvent>) {
                                 },
                                 |c: &QbitClient| c.force_start(&as_refs(&h), val)
                             ),
-                            WorkerCmd::SuperSeeding(h, val) => mutate!(
-                                "Updated super seeding",
-                                |c: &QbitClient| c.set_super_seeding(&as_refs(&h), val)
-                            ),
-                            WorkerCmd::AutoTmm(h, val) => mutate!(
-                                "Updated automatic torrent management",
-                                |c: &QbitClient| c.set_auto_tmm(&as_refs(&h), val)
-                            ),
-                            WorkerCmd::ToggleSequential(h) => mutate!(
-                                "Toggled sequential download",
-                                |c: &QbitClient| c.toggle_sequential(&as_refs(&h))
-                            ),
-                            WorkerCmd::ToggleFirstLastPiece(h) => mutate!(
-                                "Toggled first/last piece priority",
-                                |c: &QbitClient| c.toggle_first_last_piece(&as_refs(&h))
-                            ),
-                            WorkerCmd::Recheck(h) => mutate!(
-                                "Rechecking torrent data…",
-                                |c: &QbitClient| c.recheck(&as_refs(&h))
-                            ),
-                            WorkerCmd::Reannounce(h) => mutate!(
-                                "Reannounced to trackers",
-                                |c: &QbitClient| c.reannounce(&as_refs(&h))
-                            ),
+                            WorkerCmd::SuperSeeding(h, val) => {
+                                mutate!("Updated super seeding", |c: &QbitClient| c
+                                    .set_super_seeding(&as_refs(&h), val))
+                            }
+                            WorkerCmd::AutoTmm(h, val) => {
+                                mutate!("Updated automatic torrent management", |c: &QbitClient| c
+                                    .set_auto_tmm(&as_refs(&h), val))
+                            }
+                            WorkerCmd::ToggleSequential(h) => {
+                                mutate!("Toggled sequential download", |c: &QbitClient| c
+                                    .toggle_sequential(&as_refs(&h)))
+                            }
+                            WorkerCmd::ToggleFirstLastPiece(h) => {
+                                mutate!("Toggled first/last piece priority", |c: &QbitClient| c
+                                    .toggle_first_last_piece(&as_refs(&h)))
+                            }
+                            WorkerCmd::Recheck(h) => {
+                                mutate!("Rechecking torrent data…", |c: &QbitClient| c
+                                    .recheck(&as_refs(&h)))
+                            }
+                            WorkerCmd::Reannounce(h) => {
+                                mutate!("Reannounced to trackers", |c: &QbitClient| c
+                                    .reannounce(&as_refs(&h)))
+                            }
                             WorkerCmd::Delete(h, delete_files) => {
-                                if let Some(sel) = &selected_hash {
-                                    if h.contains(sel) {
-                                        selected_hash = None;
-                                    }
+                                if let Some(sel) = &selected_hash
+                                    && h.contains(sel)
+                                {
+                                    selected_hash = None;
                                 }
                                 mutate!("Removed torrent(s)", |c: &QbitClient| {
                                     c.delete(&as_refs(&h), delete_files)
@@ -235,52 +233,52 @@ pub fn spawn_worker(cmd_rx: Receiver<WorkerCmd>, evt_tx: Sender<WorkerEvent>) {
                             WorkerCmd::AddTorrent(p) => {
                                 mutate!("Torrent added", |c: &QbitClient| c.add_torrent(&p))
                             }
-                            WorkerCmd::SetCategory(h, cat) => mutate!(
-                                "Updated category",
-                                |c: &QbitClient| c.set_category(&as_refs(&h), &cat)
-                            ),
-                            WorkerCmd::CreateCategory(cat, path) => mutate!(
-                                "Category created",
-                                |c: &QbitClient| c.create_category(&cat, &path)
-                            ),
-                            WorkerCmd::AddTags(h, tags) => mutate!(
-                                "Added tag(s)",
-                                |c: &QbitClient| c.add_tags(&as_refs(&h), &tags)
-                            ),
-                            WorkerCmd::RemoveTags(h, tags) => mutate!(
-                                "Removed tag(s)",
-                                |c: &QbitClient| c.remove_tags(&as_refs(&h), &tags)
-                            ),
+                            WorkerCmd::SetCategory(h, cat) => {
+                                mutate!("Updated category", |c: &QbitClient| c
+                                    .set_category(&as_refs(&h), &cat))
+                            }
+                            WorkerCmd::CreateCategory(cat, path) => {
+                                mutate!("Category created", |c: &QbitClient| c
+                                    .create_category(&cat, &path))
+                            }
+                            WorkerCmd::AddTags(h, tags) => {
+                                mutate!("Added tag(s)", |c: &QbitClient| c
+                                    .add_tags(&as_refs(&h), &tags))
+                            }
+                            WorkerCmd::RemoveTags(h, tags) => {
+                                mutate!("Removed tag(s)", |c: &QbitClient| c
+                                    .remove_tags(&as_refs(&h), &tags))
+                            }
                             WorkerCmd::CreateTags(tags) => {
                                 mutate!("Tag created", |c: &QbitClient| c.create_tags(&tags))
                             }
-                            WorkerCmd::RenameTorrent(hash, name) => mutate!(
-                                "Renamed torrent",
-                                |c: &QbitClient| c.rename_torrent(&hash, &name)
-                            ),
-                            WorkerCmd::SetLocation(h, loc) => mutate!(
-                                "Updated save path",
-                                |c: &QbitClient| c.set_location(&as_refs(&h), &loc)
-                            ),
-                            WorkerCmd::AddTrackers(hash, urls) => mutate!(
-                                "Added tracker(s)",
-                                |c: &QbitClient| c.add_trackers(&hash, &urls)
-                            ),
-                            WorkerCmd::AddWebSeeds(hash, urls) => mutate!(
-                                "Added web seed(s)",
-                                |c: &QbitClient| c.add_webseeds(&hash, &urls)
-                            ),
-                            WorkerCmd::SetFilePriority(hash, ids, prio) => mutate!(
-                                "Updated file priority",
-                                |c: &QbitClient| c.set_file_priority(&hash, &ids, prio)
-                            ),
+                            WorkerCmd::RenameTorrent(hash, name) => {
+                                mutate!("Renamed torrent", |c: &QbitClient| c
+                                    .rename_torrent(&hash, &name))
+                            }
+                            WorkerCmd::SetLocation(h, loc) => {
+                                mutate!("Updated save path", |c: &QbitClient| c
+                                    .set_location(&as_refs(&h), &loc))
+                            }
+                            WorkerCmd::AddTrackers(hash, urls) => {
+                                mutate!("Added tracker(s)", |c: &QbitClient| c
+                                    .add_trackers(&hash, &urls))
+                            }
+                            WorkerCmd::AddWebSeeds(hash, urls) => {
+                                mutate!("Added web seed(s)", |c: &QbitClient| c
+                                    .add_webseeds(&hash, &urls))
+                            }
+                            WorkerCmd::SetFilePriority(hash, ids, prio) => {
+                                mutate!("Updated file priority", |c: &QbitClient| c
+                                    .set_file_priority(&hash, &ids, prio))
+                            }
                             WorkerCmd::ToggleAltSpeed => {
                                 mutate!("", |c: &QbitClient| c.toggle_alt_speed())
                             }
-                            WorkerCmd::SetGlobalLimits(dl, up) => mutate!(
-                                "Updated global speed limits",
-                                |c: &QbitClient| c.set_global_limits(dl, up)
-                            ),
+                            WorkerCmd::SetGlobalLimits(dl, up) => {
+                                mutate!("Updated global speed limits", |c: &QbitClient| c
+                                    .set_global_limits(dl, up))
+                            }
                         }
                     }
                 }
@@ -303,18 +301,18 @@ pub fn spawn_worker(cmd_rx: Receiver<WorkerCmd>, evt_tx: Sender<WorkerEvent>) {
                             emit!(WorkerEvent::Disconnected(e));
                         }
                     }
-                    if let Some(hash) = selected_hash.clone() {
-                        if let Ok(properties) = c.properties(&hash) {
-                            emit!(WorkerEvent::Details {
-                                piece_states: c.piece_states(&hash).unwrap_or_default(),
-                                trackers: c.trackers(&hash).unwrap_or_default(),
-                                peers: c.peers(&hash).unwrap_or_default(),
-                                webseeds: c.webseeds(&hash).unwrap_or_default(),
-                                files: c.files(&hash).unwrap_or_default(),
-                                hash,
-                                properties,
-                            });
-                        }
+                    if let Some(hash) = selected_hash.clone()
+                        && let Ok(properties) = c.properties(&hash)
+                    {
+                        emit!(WorkerEvent::Details {
+                            piece_states: c.piece_states(&hash).unwrap_or_default(),
+                            trackers: c.trackers(&hash).unwrap_or_default(),
+                            peers: c.peers(&hash).unwrap_or_default(),
+                            webseeds: c.webseeds(&hash).unwrap_or_default(),
+                            files: c.files(&hash).unwrap_or_default(),
+                            hash,
+                            properties,
+                        });
                     }
                 }
             }

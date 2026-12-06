@@ -286,7 +286,12 @@ mod tests {
                 "iso, backup",
                 "https://a.example.org/announce",
             ),
-            torrent("uploading", "windows", "iso", "https://b.example.net/announce"),
+            torrent(
+                "uploading",
+                "windows",
+                "iso",
+                "https://b.example.net/announce",
+            ),
             torrent("error", "", "", ""),
         ];
         let iso = TagFilter::Named("iso".to_owned());

@@ -129,7 +129,10 @@ impl QbitClient {
     }
 
     pub fn version(&self) -> Result<String, String> {
-        Ok(self.get_text("/api/v2/app/version", None)?.trim().to_string())
+        Ok(self
+            .get_text("/api/v2/app/version", None)?
+            .trim()
+            .to_string())
     }
 
     pub fn torrents(&self) -> Result<Vec<TorrentInfo>, String> {
@@ -251,7 +254,10 @@ impl QbitClient {
             return Ok(());
         }
         let joined = hashes.join("|");
-        self.post_ok("/api/v2/torrents/reannounce", &[("hashes", joined.as_str())])
+        self.post_ok(
+            "/api/v2/torrents/reannounce",
+            &[("hashes", joined.as_str())],
+        )
     }
 
     pub fn toggle_sequential(&self, hashes: &[&str]) -> Result<(), String> {
@@ -397,10 +403,7 @@ impl QbitClient {
     }
 
     pub fn rename_torrent(&self, hash: &str, name: &str) -> Result<(), String> {
-        self.post_ok(
-            "/api/v2/torrents/rename",
-            &[("hash", hash), ("name", name)],
-        )
+        self.post_ok("/api/v2/torrents/rename", &[("hash", hash), ("name", name)])
     }
 
     pub fn set_location(&self, hashes: &[&str], location: &str) -> Result<(), String> {
@@ -457,7 +460,10 @@ impl QbitClient {
     pub fn set_global_limits(&self, dl_bytes_s: u64, up_bytes_s: u64) -> Result<(), String> {
         let dl = dl_bytes_s.to_string();
         let up = up_bytes_s.to_string();
-        self.post_ok("/api/v2/transfer/setDownloadLimit", &[("limit", dl.as_str())])?;
+        self.post_ok(
+            "/api/v2/transfer/setDownloadLimit",
+            &[("limit", dl.as_str())],
+        )?;
         self.post_ok("/api/v2/transfer/setUploadLimit", &[("limit", up.as_str())])
     }
 }
