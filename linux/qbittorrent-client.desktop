@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=qBittorrent Client
+GenericName=BitTorrent Remote Client
+Comment=Native CPU-rendered qBittorrent remote client
+Exec=qbittorrent-client %U
+TryExec=qbittorrent-client
+Icon=qbittorrent-client
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+MimeType=application/x-bittorrent;x-scheme-handler/magnet;
+Keywords=bittorrent;torrent;magnet;qBittorrent;P2P;download;webui;
+StartupNotify=true
+StartupWMClass=qbittorrent-client

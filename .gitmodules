@@ -1,0 +1,3 @@
+[submodule "cpui-ref"]
+	path = cpui-ref
+	url = https://github.com/DEEIX-AI/cpui.git
