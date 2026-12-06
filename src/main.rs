@@ -820,6 +820,16 @@ impl QbitApp {
         .cloned()
         .collect();
 
+        ui.row().w_fill().px(16).py(9).gap(8).bg_surface().children(|ui| {
+            ui.icon(self.status_filter.icon());
+            ui.heading(if self.status_filter == StatusFilter::All {
+                "All transfers"
+            } else {
+                self.status_filter.label()
+            });
+            ui.badge(rows.len().to_string());
+        });
+
         let columns = [
             TableColumn::new("Name").w(310).resizable().sortable(),
             TableColumn::new("Size")
@@ -875,7 +885,7 @@ impl QbitApp {
             .selection(&mut row_indices)
             .sort(&mut self.table_sort)
             .column_widths(&mut self.settings.column_widths)
-            .row_height(30)
+            .row_height(35)
             .h_fill()
             .show(|row, i| {
                 let t = &rows[i];
@@ -1227,7 +1237,16 @@ fn main() -> Result<(), cpui::Error> {
         .bind("mod-i", Cmd::ToggleInspector)
         .bind("backspace", Cmd::DeleteSelected);
 
+    let transfer_theme = |theme: cpui::Theme, accent| {
+        theme.with_base_color(cpui::BaseColor::Slate)
+            .with_accent(cpui::Color::hex(accent))
+            .with_radius(8.0)
+    };
     let options = Options::new("qBittorrent")
+        .themes(
+            transfer_theme(cpui::Theme::light(), 0x0e7490),
+            transfer_theme(cpui::Theme::dark(), 0x67d5e3),
+        )
         .size(1320, 840)
         .min_size(960, 580)
         .integrated_title_bar(true)
