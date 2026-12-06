@@ -3,9 +3,8 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-import sys
+import io
+import struct
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -22,21 +21,16 @@ TOP = (14, 165, 233)     # #0ea5e9 - deep ocean blue
 BOTTOM = (30, 58, 138)   # #1e3a8a - rich cobalt / indigo
 WHITE = (255, 255, 255, 255)
 CX = CY = SIZE // 2
-RING_R = 250
-RING_W = 28
+RING_R = 288
+RING_W = 30
 
 ICO_SIZES = [16, 32, 48, 64, 128, 256]
 ICONSET = {
-    "icon_16x16.png": 16,
-    "icon_16x16@2x.png": 32,
-    "icon_32x32.png": 32,
-    "icon_32x32@2x.png": 64,
-    "icon_128x128.png": 128,
-    "icon_128x128@2x.png": 256,
-    "icon_256x256.png": 256,
-    "icon_256x256@2x.png": 512,
-    "icon_512x512.png": 512,
-    "icon_512x512@2x.png": 1024,
+    b"icp4": 16, b"ic11": 32,
+    b"icp5": 32, b"ic12": 64,
+    b"ic07": 128, b"ic13": 256,
+    b"ic08": 256, b"ic14": 512,
+    b"ic09": 512, b"ic10": 1024,
 }
 
 
@@ -97,16 +91,18 @@ def build_icon() -> Image.Image:
         outline=WHITE,
         width=RING_W,
     )
-    _arrow(draw, 436, 370, 650, 84, 46, up=False)
-    _arrow(draw, 588, 374, 654, 84, 46, up=True)
+    _arrow(draw, 424, 345, 679, 98, 56, up=False)
+    _arrow(draw, 600, 345, 679, 98, 56, up=True)
 
     edge = INSET + 10
-    draw.rounded_rectangle(
+    rim = Image.new("RGBA", body.size)
+    ImageDraw.Draw(rim).rounded_rectangle(
         [edge, edge, SIZE - edge - 1, SIZE - edge - 1],
         radius=RADIUS - 10,
         outline=(255, 255, 255, 72),
         width=6,
     )
+    body = Image.alpha_composite(body, rim)
     body.putalpha(mask)
     return body
 
@@ -126,16 +122,15 @@ def save_ico(icon: Image.Image) -> None:
 
 
 def save_icns(icon: Image.Image) -> None:
-    iconset = ICONS_DIR / "icon.iconset"
-    iconset.mkdir(parents=True, exist_ok=True)
-    for name, size in ICONSET.items():
-        icon.resize((size, size), RESAMPLE).save(iconset / name)
-    target = ICONS_DIR / "icon.icns"
-    if shutil.which("iconutil") is None:
-        print("warning: iconutil not found - skipping .icns build", file=sys.stderr)
-    else:
-        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(target)], check=True)
-    shutil.rmtree(iconset, ignore_errors=True)
+    # ICNS uses tagged, length-prefixed representations for standard and Retina sizes.
+    chunks = bytearray()
+    for tag, size in ICONSET.items():
+        png = io.BytesIO()
+        icon.resize((size, size), RESAMPLE).save(png, format="PNG")
+        data = png.getvalue()
+        chunks.extend(struct.pack(">4sI", tag, len(data) + 8))
+        chunks.extend(data)
+    (ICONS_DIR / "icon.icns").write_bytes(struct.pack(">4sI", b"icns", len(chunks) + 8) + chunks)
 
 
 def main() -> int:

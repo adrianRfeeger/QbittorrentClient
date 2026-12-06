@@ -20,6 +20,13 @@ extern void qbt_receive_open(const char *value);
 @end
 
 void qbt_install_open_events(void) {
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification
+        object:nil queue:nil usingBlock:^(NSNotification * __unused note) {
+            NSURL *url = [NSBundle.mainBundle URLForResource:@"icon" withExtension:@"icns"];
+            NSImage *icon = url ? [[NSImage alloc] initWithContentsOfURL:url] : nil;
+            if (icon.isValid) NSApp.applicationIconImage = icon;
+        }];
+
     // AppKit installs its default Apple event handlers during start-up.
     [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationWillFinishLaunchingNotification
         object:nil queue:nil usingBlock:^(NSNotification * __unused note) {
