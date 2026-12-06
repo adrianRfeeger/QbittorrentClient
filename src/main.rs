@@ -3,6 +3,7 @@ mod dialogs;
 mod filters;
 mod inspector;
 mod models;
+mod open_events;
 mod reveal;
 mod worker;
 
@@ -70,30 +71,11 @@ struct QbitApp {
 /// Collect magnet links and existing `.torrent` paths from the launch
 /// arguments so the app can offer to add them on startup.
 fn pending_add_from_args() -> Option<AddTorrentParams> {
-    let mut urls = String::new();
-    let mut files: Vec<PathBuf> = Vec::new();
+    let mut params = AddTorrentParams::default();
     for arg in std::env::args_os().skip(1) {
-        let text = arg.to_string_lossy();
-        if text.starts_with("magnet:") {
-            if urls.is_empty() {
-                urls = text.into_owned();
-            }
-        } else if text.to_lowercase().ends_with(".torrent") {
-            let path = PathBuf::from(&arg);
-            if path.is_file() && !files.contains(&path) {
-                files.push(path);
-            }
-        }
+        open_events::append(&mut params, arg);
     }
-    if urls.is_empty() && files.is_empty() {
-        None
-    } else {
-        Some(AddTorrentParams {
-            urls,
-            files,
-            ..Default::default()
-        })
-    }
+    (!params.urls.is_empty() || !params.files.is_empty()).then_some(params)
 }
 
 /// Platform-appropriate modifier prefix for shortcut tooltips (`⌘` on macOS,
@@ -1197,13 +1179,27 @@ impl App for QbitApp {
             if self.settings.servers.is_empty() {
                 self.dialogs.open_server_manager(ui, &self.settings);
             }
-            if let Some(params) = self.pending_add.take() {
-                self.dialogs.add_params = params;
-                ui.open_dialog("add_torrent");
+        }
+        self.drain_events(ui);
+        reveal::show_reveal_errors(ui);
+        #[cfg(target_os = "macos")]
+        for arg in open_events::mac::take(ui) {
+            open_events::append(self.pending_add.get_or_insert_with(Default::default), arg);
+        }
+        if self.connected
+            && let Some(params) = self.pending_add.take()
+            && (!params.urls.is_empty() || !params.files.is_empty())
+        {
+            if !ui.is_dialog_open("add_torrent") {
+                self.dialogs.open_add_torrent(ui, Vec::new());
+            }
+            for link in params.urls.lines() {
+                open_events::append(&mut self.dialogs.add_params, link.into());
+            }
+            for file in params.files {
+                open_events::append(&mut self.dialogs.add_params, file.into());
             }
         }
-
-        self.drain_events(ui);
         self.handle_shortcuts_and_drops(ui);
 
         ui.column().fill().children(|ui| {
@@ -1286,6 +1282,8 @@ impl App for QbitApp {
 }
 
 fn main() -> Result<(), cpui::Error> {
+    #[cfg(target_os = "macos")]
+    open_events::mac::install();
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (evt_tx, evt_rx) = mpsc::channel();
     spawn_worker(cmd_rx, evt_tx);
