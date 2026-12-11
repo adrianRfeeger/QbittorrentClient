@@ -4,7 +4,7 @@ use cpui::{Align, IconName, Rect, Sizing, TableColumn, Ui};
 
 use crate::models::{
     ServerConfig, TorrentFile, TorrentInfo, TorrentPeer, TorrentProperties, TorrentTracker,
-    WebSeed, format_bytes, format_duration, format_eta, format_speed, format_timestamp,
+    WebSeed, format_bytes, format_count, format_optional_bytes, format_duration, format_eta, format_speed, format_timestamp,
     priority_label, tracker_status_label,
 };
 use crate::reveal::{reveal_label, reveal_torrent};
@@ -256,7 +256,7 @@ fn render_general(
                         "Seeds / Peers",
                         format!(
                             "{} ({}) / {} ({})",
-                            sel.num_seeds, sel.num_complete, sel.num_leechs, sel.num_incomplete
+                            format_count(sel.num_seeds), format_count(sel.num_complete), format_count(sel.num_leechs), format_count(sel.num_incomplete)
                         ),
                     );
                     kv(
@@ -279,15 +279,15 @@ fn render_general(
                 .rounded_md()
                 .children(|ui| {
                     ui.text("Information").font_semibold();
-                    kv(ui, "Total Size", format_bytes(sel.total_size.max(sel.size)));
+                    kv(ui, "Total Size", format_optional_bytes(sel.total_size));
                     kv(
                         ui,
                         "Pieces",
                         format!(
                             "{} / {} ({})",
-                            props.pieces_have,
-                            props.pieces_num,
-                            format_bytes(props.piece_size)
+                            format_count(props.pieces_have),
+                            format_count(props.pieces_num),
+                            format_optional_bytes(props.piece_size)
                         ),
                     );
                     let show_local_path = local_path != raw_save_path;

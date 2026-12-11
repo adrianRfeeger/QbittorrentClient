@@ -46,6 +46,7 @@ pub enum WorkerEvent {
         version: String,
     },
     Disconnected(String),
+    PollError(String),
     TestResult(Result<String, String>),
     Snapshot {
         torrents: Vec<TorrentInfo>,
@@ -298,7 +299,11 @@ pub fn spawn_worker(cmd_rx: Receiver<WorkerCmd>, evt_tx: Sender<WorkerEvent>) {
                             emit!(WorkerEvent::Snapshot { torrents, maindata });
                         }
                         Err(e) => {
-                            emit!(WorkerEvent::Disconnected(e));
+                            if e.starts_with("JSON ") {
+                                emit!(WorkerEvent::PollError(e));
+                            } else {
+                                emit!(WorkerEvent::Disconnected(e));
+                            }
                         }
                     }
                     if let Some(hash) = selected_hash.clone()

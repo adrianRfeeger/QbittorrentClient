@@ -163,15 +163,15 @@ pub struct TorrentInfo {
     pub magnet_uri: String,
     pub name: String,
     pub size: u64,
-    pub total_size: u64,
+    pub total_size: i64,
     pub progress: f64,
     pub dlspeed: u64,
     pub upspeed: u64,
     pub priority: i64,
-    pub num_seeds: u64,
-    pub num_complete: u64,
-    pub num_leechs: u64,
-    pub num_incomplete: u64,
+    pub num_seeds: i64,
+    pub num_complete: i64,
+    pub num_leechs: i64,
+    pub num_incomplete: i64,
     pub ratio: f64,
     pub eta: i64,
     pub state: String,
@@ -206,7 +206,7 @@ pub struct ServerState {
     pub up_rate_limit: u64,
     pub dht_nodes: u64,
     pub connection_status: String,
-    pub free_space_on_disk: u64,
+    pub free_space_on_disk: i64,
     pub use_alt_speed_limits: bool,
     pub alltime_dl: u64,
     pub alltime_ul: u64,
@@ -234,9 +234,9 @@ pub struct MainDataResponse {
 pub struct TorrentProperties {
     pub save_path: String,
     pub creation_date: i64,
-    pub piece_size: u64,
-    pub pieces_num: u64,
-    pub pieces_have: u64,
+    pub piece_size: i64,
+    pub pieces_num: i64,
+    pub pieces_have: i64,
     pub comment: String,
     pub total_wasted: u64,
     pub total_uploaded: u64,
@@ -255,9 +255,9 @@ pub struct TorrentProperties {
     pub up_speed_avg: u64,
     pub eta: i64,
     pub peers: u64,
-    pub peers_total: u64,
+    pub peers_total: i64,
     pub seeds: u64,
-    pub seeds_total: u64,
+    pub seeds_total: i64,
     pub reannounce: i64,
 }
 
@@ -327,6 +327,14 @@ pub struct AddTorrentParams {
     pub first_last_piece: bool,
     pub skip_checking: bool,
     pub auto_tmm: bool,
+}
+
+pub fn format_optional_bytes(n: i64) -> String {
+    u64::try_from(n).map(format_bytes).unwrap_or_else(|_| "—".into())
+}
+
+pub fn format_count(n: i64) -> String {
+    if n < 0 { "—".into() } else { n.to_string() }
 }
 
 pub fn format_bytes(b: u64) -> String {
@@ -475,6 +483,20 @@ pub fn tracker_status_label(s: i32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_unknown_swarm_counts() {
+        let t: TorrentInfo = serde_json::from_str(r#"{"total_size":-1,"num_seeds":0,"num_complete":-1,"num_leechs":2,"num_incomplete":-1}"#).unwrap();
+        assert_eq!(t.num_complete, -1);
+        assert_eq!(format_optional_bytes(t.total_size), "—");
+        assert_eq!(t.num_incomplete, -1);
+        assert_eq!(format_count(t.num_complete), "—");
+        assert_eq!(format_count(t.num_seeds), "0");
+        let p: TorrentProperties = serde_json::from_str(r#"{"seeds_total":-1,"peers_total":-1}"#).unwrap();
+        assert_eq!(p.seeds_total, -1);
+        let st: ServerState = serde_json::from_str(r#"{"free_space_on_disk":-1}"#).unwrap();
+        assert_eq!(st.free_space_on_disk, -1);
+    }
 
     #[test]
     fn formats_bytes_and_speed() {

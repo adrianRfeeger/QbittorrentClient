@@ -17,7 +17,7 @@ use crate::dialogs::{DialogsState, render_dialogs};
 use crate::filters::{CategoryFilter, StatusFilter, TagFilter, TrackerFilter, filter_and_sort};
 use crate::inspector::{InspectorState, render_inspector};
 use crate::models::{
-    AddTorrentParams, MainDataResponse, SavedSettings, ServerConfig, TorrentInfo, format_bytes,
+    AddTorrentParams, MainDataResponse, SavedSettings, ServerConfig, TorrentInfo, format_bytes, format_count,
     format_eta, format_speed, format_timestamp, friendly_state, load_settings, save_settings,
     tracker_host,
 };
@@ -49,6 +49,7 @@ struct QbitApp {
     connected: bool,
     server_version: String,
     status_note: String,
+    poll_error: Option<String>,
 
     torrents: Vec<TorrentInfo>,
     maindata: MainDataResponse,
@@ -133,6 +134,7 @@ impl QbitApp {
             connected: false,
             server_version: String::new(),
             status_note,
+            poll_error: None,
             torrents: Vec::new(),
             maindata: MainDataResponse::default(),
             status_filter: StatusFilter::All,
@@ -216,6 +218,7 @@ impl QbitApp {
                     version,
                 } => {
                     self.connected = true;
+                    self.poll_error = None;
                     self.server_version = version.clone();
                     self.status_note = format!("{server_name} ({version})");
                     if !server_id.is_empty() {
@@ -226,17 +229,25 @@ impl QbitApp {
                 }
                 WorkerEvent::Disconnected(reason) => {
                     self.connected = false;
+                    self.poll_error = None;
                     self.server_version.clear();
                     self.status_note = reason.clone();
                     if reason != "Disconnected" {
                         ui.toast(reason).danger();
                     }
                 }
+                WorkerEvent::PollError(reason) => {
+                    if self.poll_error.as_ref() != Some(&reason) {
+                        ui.toast(reason.clone()).danger();
+                    }
+                    self.poll_error = Some(reason);
+                }
                 WorkerEvent::TestResult(res) => {
                     self.dialogs.test_status = Some(res);
                 }
                 WorkerEvent::Snapshot { torrents, maindata } => {
                     self.connected = true;
+                    self.poll_error = None;
                     self.torrents = torrents;
                     self.maindata = maindata;
                 }
@@ -948,10 +959,10 @@ impl QbitApp {
                 row.cell(|ui| {
                     render_state_badge(ui, &t.state);
                 });
-                row.text(format!("{} ({})", t.num_seeds, t.num_complete))
+                row.text(format!("{} ({})", format_count(t.num_seeds), format_count(t.num_complete)))
                     .text_sm()
                     .mono();
-                row.text(format!("{} ({})", t.num_leechs, t.num_incomplete))
+                row.text(format!("{} ({})", format_count(t.num_leechs), format_count(t.num_incomplete)))
                     .text_sm()
                     .mono();
                 if t.dlspeed > 0 {
@@ -1049,6 +1060,9 @@ impl QbitApp {
             .children(|ui| {
                 if !self.connected {
                     ui.badge("Disconnected").danger().icon(IconName::WifiOff);
+                } else if let Some(error) = &self.poll_error {
+                    ui.badge("Refresh failed").warning().icon(IconName::Alert);
+                    ui.text(error).text_sm().muted().truncate();
                 } else if st.connection_status == "firewalled" {
                     ui.badge("Firewalled").warning().icon(IconName::Alert);
                 } else {
@@ -1063,7 +1077,7 @@ impl QbitApp {
                 if self.connected {
                     ui.text(format!(
                         "Free space: {}",
-                        format_bytes(st.free_space_on_disk)
+                        u64::try_from(st.free_space_on_disk).map(format_bytes).unwrap_or_else(|_| "—".into())
                     ))
                     .text_sm()
                     .muted();
